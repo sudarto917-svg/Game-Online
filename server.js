@@ -9,16 +9,13 @@ app.use(cors());
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: {
-        origin: "*", // Mengizinkan koneksi dari GitHub Pages
+        origin: "*",
         methods: ["GET", "POST"]
     }
 });
 
-// Peta Ular & Tangga (Asal -> Tujuan)
 const snakesAndLadders = {
-    // Tangga (naik)
     4: 14, 9: 31, 20: 38, 28: 84, 40: 59, 51: 67, 63: 81, 71: 91,
-    // Ular (turun)
     17: 7, 54: 34, 62: 19, 64: 60, 87: 24, 93: 73, 95: 75, 99: 78
 };
 
@@ -30,8 +27,6 @@ app.get('/', (req, res) => {
 });
 
 io.on('connection', (socket) => {
-    console.log('Pemain terhubung:', socket.id);
-
     socket.on('joinRoom', ({ roomId, playerName }) => {
         socket.join(roomId);
 
@@ -45,8 +40,6 @@ io.on('connection', (socket) => {
         }
 
         const room = rooms[roomId];
-        
-        // Cek jika pemain sudah ada atau room penuh (maks 4)
         const existingPlayer = room.players.find(p => p.id === socket.id);
         if (!existingPlayer && room.players.length < 4 && !room.started) {
             room.players.push({
@@ -75,13 +68,12 @@ io.on('connection', (socket) => {
         if (!room || !room.started || room.winner) return;
 
         const currentPlayer = room.players[room.turnIndex];
-        if (currentPlayer.id !== socket.id) return;
+        if (!currentPlayer || currentPlayer.id !== socket.id) return;
 
         const dice = Math.floor(Math.random() * 6) + 1;
         let newPos = currentPlayer.position + dice;
         let eventMsg = `${currentPlayer.name} melempar dadu: ${dice}.`;
 
-        // Aturan pantul jika lebih dari 100
         if (newPos > 100) {
             newPos = 100 - (newPos - 100);
             eventMsg += ` Kelebihan! Mundur ke ${newPos}.`;
@@ -89,36 +81,25 @@ io.on('connection', (socket) => {
             eventMsg += ` Maju ke ${newPos}.`;
         }
 
-        // Cek Ular atau Tangga
         if (snakesAndLadders[newPos]) {
             const dest = snakesAndLadders[newPos];
-            if (dest > newPos) {
-                eventMsg += ` Naik tangga ke ${dest}!`;
-            } else {
-                eventMsg += ` Digigit ular! Turun ke ${dest}.`;
-            }
+            eventMsg += dest > newPos ? ` Naik tangga ke ${dest}!` : ` Digigit ular! Turun ke ${dest}.`;
             newPos = dest;
         }
 
         currentPlayer.position = newPos;
 
-        // Cek Menang
         if (newPos === 100) {
             room.winner = currentPlayer.name;
             room.started = false;
             eventMsg = `${currentPlayer.name} MENANG mencapai kotak 100!`;
         } else if (dice !== 6) {
-            // Ganti giliran jika dadu bukan 6
             room.turnIndex = (room.turnIndex + 1) % room.players.length;
         } else {
             eventMsg += ` Dapat angka 6! Lempar lagi.`;
         }
 
-        io.to(roomId).emit('diceRolled', {
-            dice,
-            room,
-            message: eventMsg
-        });
+        io.to(roomId).emit('diceRolled', { dice, room, message: eventMsg });
     });
 
     socket.on('disconnect', () => {
