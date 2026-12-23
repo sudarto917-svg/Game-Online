@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ular Tangga Online</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body {
+            background: #1e272e; color: #fff; margin: 0; padding: 15px;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        h1 { margin: 5px 0 15px; font-size: 1.5rem; color: #0fbcf9; }
+        .card {
+            background: #2f3640; padding: 15px; border-radius: 10px;
+            width: 100%; max-width: 450px; margin-bottom: 15px; text-align: center;
+        }
+        input, button {
+            padding: 10px; margin: 5px 0; border-radius: 6px; border: none; font-size: 1rem;
+        }
+        input { width: 100%; background: #dcdde1; color: #2f3640; }
+        button {
+            background: #0fbcf9; color: #fff; font-weight: bold; cursor: pointer; width: 100%;
+        }
+        button:disabled { background: #7f8fa6; cursor: not-allowed; }
+        #game-area { display: none; width: 100%; max-width: 450px; }
+        #board {
+            display: grid; grid-template-columns: repeat(10, 1fr);
+            width: 100%; aspect-ratio: 1 / 1;
+            border: 3px solid #f5f6fa; background: #fff; position: relative;
+        }
+        .cell {
+            border: 1px solid #bdc3c7; position: relative;
+            display: flex; align-items: flex-start; justify-content: flex-start;
+            font-size: 0.65rem; font-weight: bold; color: #2c3e50; padding: 2px;
+        }
+        .cell.snake { background: #ffcccc; }
+        .cell.ladder { background: #ccffcc; }
+        .badge-info {
+            position: absolute; bottom: 1px; right: 1px; font-size: 0.55rem; color: #333;
+        }
+        .token {
+            width: 35%; height: 35%; border-radius: 50%;
+            border: 1.5px solid #000; position: absolute; z-index: 10;
+            transition: all 0.2s ease;
+        }
+        .status-box {
+            background: #353b48; padding: 10px; border-radius: 8px; margin: 10px 0;
+            font-size: 0.9rem; min-height: 45px;
+        }
+        .player-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 10px; }
+        .player-tag {
+            padding: 4px 10px; border-radius: 15px; font-size: 0.85rem; color: #fff; font-weight: bold;
+        }
+        .dice-display {
+            font-size: 2rem; font-weight: bold; margin: 5px 0; color: #fbc531;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🎲 Ular Tangga Online</h1>
+
+    <!-- Form Login / Join Room -->
+    <div id="lobby" class="card">
+        <input type="text" id="playerName" placeholder="Masukkan Nama Kamu" />
+        <input type="text" id="roomId" placeholder="Kode Room (contoh: KELAS10)" />
+        <button onclick="joinRoom()">Masuk Room</button>
+    </div>
+
+    <!-- Area Permainan -->
+    <div id="game-area">
+        <div class="card">
+            <div style="font-size:0.85rem; margin-bottom:5px;">Room: <strong id="displayRoom"></strong></div>
+            <div class="player-list" id="playerList"></div>
+            <button id="startBtn" onclick="startGame()" style="display:none; background:#4cd137;">Mulai Game</button>
+            <div class="status-box" id="statusMsg">Menunggu pemain lain...</div>
+            <div class="dice-display" id="diceDisplay">🎲 -</div>
+            <button id="rollBtn" onclick="rollDice()" disabled>Lempar Dadu</button>
+        </div>
+
+        <div id="board"></div>
+    </div>
+
+    <script>
+        // GANTI URL INI DENGAN URL RAILWAY KAMU NANTI!
+        const SERVER_URL = "https://GANTI-DENGAN-URL-RAILWAY-KAMU.up.railway.app";
+        const socket = io(SERVER_URL);
+
+        const snakesAndLadders = {
+            4: 14, 9: 31, 20: 38, 28: 84, 40: 59, 51: 67, 63: 81, 71: 91,
+            17: 7, 54: 34, 62: 19, 64: 60, 87: 24, 93: 73, 95: 75, 99: 78
+        };
+
+        let currentRoom = "";
+
+        // Membuat Papan 10x10 Zig-zag
+        function buildBoard() {
+            const board = document.getElementById('board');
+            board.innerHTML = '';
+            for (let row = 9; row >= 0; row--) {
+                const isEvenRow = row % 2 === 0;
+                for (let col = 0; col < 10; col++) {
+                    const num = isEvenRow ? (row * 10 + col + 1) : (row * 10 + (9 - col) + 1);
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.id = `cell-${num}`;
+                    cell.innerHTML = `<span>${num}</span>`;
+
+                    if (snakesAndLadders[num]) {
+                        const dest = snakesAndLadders[num];
+                        if (dest > num) {
+                            cell.classList.add('ladder');
+                            cell.innerHTML += `<span class="badge-info">⬆️${dest}</span>`;
+                        } else {
+                            cell.classList.add('snake');
+                            cell.innerHTML += `<span class="badge-info">⬇️${dest}</span>`;
+                        }
+                    }
+                    // Warna papan selang-seling
+                    if ((row + col) % 2 === 0 && !snakesAndLadders[num]) {
+                        cell.style.background = '#ecf0f1';
+                    }
+                    board.appendChild(cell);
+                }
+            }
+        }
+
+        function joinRoom() {
+            const name = document.getElementById('playerName').value.trim();
+            const room = document.getElementById('roomId').value.trim().toUpperCase();
+            if (!name || !room) return alert("Isi nama dan kode room!");
+
+            currentRoom = room;
+            document.getElementById('displayRoom').innerText = room;
+            document.getElementById('lobby').style.display = 'none';
+            document.getElementById('game-area').style.display = 'block';
+            buildBoard();
+
+            socket.emit('joinRoom', { roomId: room, playerName: name });
+        }
+
+        function startGame() {
+            socket.emit('startGame', currentRoom);
+        }
+
+        function rollDice() {
+            socket.emit('rollDice', currentRoom);
+            document.getElementById('rollBtn').disabled = true;
+        }
+
+        function renderGame(room) {
+            // Render daftar pemain
+            const pList = document.getElementById('playerList');
+            pList.innerHTML = '';
+            room.players.forEach((p, idx) => {
+                const tag = document.createElement('div');
+                tag.className = 'player-tag';
+                tag.style.background = p.color;
+                tag.innerText = `${p.name} (${p.position})` + (room.started && room.turnIndex === idx ? ' ◀' : '');
+                pList.appendChild(tag);
+            });
+
+            // Hapus semua pion lama & gambar ulang
+            document.querySelectorAll('.token').forEach(el => el.remove());
+            room.players.forEach((p, idx) => {
+                const cell = document.getElementById(`cell-${p.position}`);
+                if (cell) {
+                    const token = document.createElement('div');
+                    token.className = 'token';
+                    token.style.background = p.color;
+                    // Posisi sedikit digeser agar tidak menumpuk total
+                    token.style.bottom = (idx < 2 ? '4px' : '45%');
+                    token.style.left = (idx % 2 === 0 ? '4px' : '45%');
+                    cell.appendChild(token);
+                }
+            });
+
+            // Tombol Mulai
+            const startBtn = document.getElementById('startBtn');
+            startBtn.style.display = (!room.started && room.players.length >= 2) ? 'block' : 'none';
+
+            // Kontrol Tombol Dadu
+            const rollBtn = document.getElementById('rollBtn');
+            if (room.started && room.players[room.turnIndex].id === socket.id) {
+                rollBtn.disabled = false;
+                rollBtn.innerText = "Giliranmu! Lempar Dadu";
+            } else {
+                rollBtn.disabled = true;
+                rollBtn.innerText = room.started ? `Giliran ${room.players[room.turnIndex].name}` : "Menunggu Game Dimulai";
+            }
+        }
+
+        socket.on('updateRoom', (room) => renderGame(room));
+        socket.on('gameStarted', (room) => {
+            document.getElementById('statusMsg').innerText = "Permainan dimulai!";
+            document.getElementById('diceDisplay').innerText = "🎲 -";
+            renderGame(room);
+        });
+        socket.on('diceRolled', ({ dice, room, message }) => {
+            document.getElementById('diceDisplay').innerText = `🎲 ${dice}`;
+            document.getElementById('statusMsg').innerText = message;
+            renderGame(room);
+        });
+    </script>
+</body>
+</html>
